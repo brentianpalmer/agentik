@@ -18,7 +18,7 @@ import {
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { TuiApp } from "./tui/tui-app";
-import { createSessionLogger, type CliRunMode, withPolicyGuards } from "./policy";
+import { createSessionLogger, type UiMode, withPolicyGuards } from "./policy";
 import { hasRepoScaffold, initScaffold, loadRepoContext, loadSettings } from "./repo-scaffold";
 
 type CliMode = "interactive" | "print" | "rpc";
@@ -55,7 +55,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<vo
   const cwd = process.cwd();
   const hasScaffold = hasRepoScaffold(cwd);
   const settings = hasScaffold ? await loadSettings(cwd) : undefined;
-  const repoContext = hasScaffold ? await loadRepoContext({ cwd }) : { messages: [] };
+  const repoContext = hasScaffold ? await loadRepoContext({ cwd, settings }) : { messages: [] };
   const sessionLogger = settings ? await createSessionLogger({ cwd, settings }) : undefined;
 
   // Tool definitions are heterogeneous; we coerce to the shared type to avoid variance issues with `needsApproval`.
@@ -72,10 +72,10 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<vo
     createWebFetchTool(),
   ] as AgentToolDefinition[];
 
-  const policyMode: CliRunMode = mode === "interactive" ? "interactive" : "print";
+  const uiMode: UiMode = mode === "interactive" ? "tui" : "print";
   const guardedBaseTools =
     settings && hasScaffold
-      ? withPolicyGuards({ tools: baseTools, settings, mode: policyMode, sessionLogger })
+      ? withPolicyGuards({ tools: baseTools, settings, uiMode, sessionLogger })
       : baseTools;
 
   const subagentConfigs = await loadSubagentConfigs();

@@ -31,6 +31,22 @@ describe("TuiApp", () => {
     expect(messages[0]?.content).toBe("Hi");
   });
 
+  it("renders assistant text_delta updates", () => {
+    const app = createApp() as unknown as TestableApp;
+    const handleEvent = app.handleEvent.bind(app);
+
+    handleEvent({ type: "message_start", message: { role: "assistant", content: "" } });
+    handleEvent({
+      type: "message_update",
+      message: { role: "assistant", content: "" },
+      assistantMessageEvent: { type: "text_delta", delta: "Hi" },
+    });
+    handleEvent({ type: "message_end", message: { role: "assistant", content: "Hi" } });
+
+    const messages = app.messages;
+    expect(messages[0]?.content).toBe("Hi");
+  });
+
   it("stringifies non-string content", () => {
     const app = createApp() as unknown as TestableApp;
     const handleEvent = app.handleEvent.bind(app);

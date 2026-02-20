@@ -25,6 +25,8 @@
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.35",
     "@jaredpalmer/agentik": "workspace:*",
-    "@opentui/core": "^0.1.77"
+    "@opentui/core": "^0.1.77",
+    "glob": "^10.3.10",
+    "minimatch": "^10.0.1"
   }
 }

@@ -20,6 +20,7 @@ const settings: AgentikSettings = {
   sessions: {
     persist: false,
     dir: ".agentik/sessions",
+    toolPayloadLogging: "metadata",
   },
   qualityGates: {
     requireTestsPassing: false,
@@ -33,7 +34,11 @@ describe("policy guards", () => {
     expect(isDeniedPath("src/index.ts", settings.policy.denyPaths)).toBe(false);
   });
 
-  it("blocks approval-required tools in print mode", async () => {
+  it("throws for invalid deny patterns", () => {
+    expect(() => isDeniedPath("src/index.ts", ["["])).toThrow("Invalid policy.denyPaths pattern");
+  });
+
+  it("blocks approval-required tools in tui mode with guidance", async () => {
     const writeTool: AgentToolDefinition<{ path: string; content: string }, string> = {
       name: "write",
       inputSchema: {
@@ -51,7 +56,7 @@ describe("policy guards", () => {
     const [guarded] = withPolicyGuards({
       tools: [writeTool],
       settings,
-      mode: "print",
+      uiMode: "tui",
     });
 
     expect(guarded.execute).toBeDefined();
@@ -63,7 +68,49 @@ describe("policy guards", () => {
       throw new Error("Expected guarded tool execution to throw");
     } catch (error) {
       expect(error instanceof Error ? error.message : String(error)).toContain(
-        "requires approval and is not allowed in --print mode"
+        "Run with --print or disable this approval in .agentik/settings.json"
+      );
+    }
+  });
+
+  it("blocks denyPaths for list/glob/find/grep tool inputs", async () => {
+    const listTool: AgentToolDefinition<{ path: string }, string> = {
+      name: "list",
+      inputSchema: { type: "object", properties: { path: { type: "string" } } } as never,
+      execute: async () => ({ output: "ok" }),
+    };
+
+    const globTool: AgentToolDefinition<{ pattern: string }, string> = {
+      name: "glob",
+      inputSchema: { type: "object", properties: { pattern: { type: "string" } } } as never,
+      execute: async () => ({ output: "ok" }),
+    };
+
+    const [guardedList, guardedGlob] = withPolicyGuards({
+      tools: [listTool, globTool],
+      settings,
+      uiMode: "print",
+    });
+
+    try {
+      await Promise.resolve(
+        guardedList.execute?.({ path: ".env" }, { toolCallId: "1", messages: [] })
+      );
+      throw new Error("Expected list tool to be denied");
+    } catch (error) {
+      expect(error instanceof Error ? error.message : String(error)).toContain(
+        "Access denied by policy"
+      );
+    }
+
+    try {
+      await Promise.resolve(
+        guardedGlob.execute?.({ pattern: "**/*.pem" }, { toolCallId: "2", messages: [] })
+      );
+      throw new Error("Expected glob tool to be denied");
+    } catch (error) {
+      expect(error instanceof Error ? error.message : String(error)).toContain(
+        "Access denied by policy"
       );
     }
   });
