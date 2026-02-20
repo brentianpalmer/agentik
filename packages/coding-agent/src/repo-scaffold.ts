@@ -1,6 +1,7 @@
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { glob } from "glob";
 
 export type RepoContextMessage = {
   role: "system";
@@ -29,6 +30,7 @@ export type AgentikSettings = {
   sessions: {
     persist: boolean;
     dir: string;
+    toolPayloadLogging: "none" | "metadata" | "full";
   };
   qualityGates: {
     requireTestsPassing: boolean;
@@ -52,6 +54,7 @@ const DEFAULT_SETTINGS: AgentikSettings = {
   sessions: {
     persist: true,
     dir: ".agentik/sessions",
+    toolPayloadLogging: "metadata",
   },
   qualityGates: {
     requireTestsPassing: false,
@@ -95,7 +98,13 @@ export async function loadSettings(cwd: string): Promise<AgentikSettings> {
   }
 
   const raw = await readFile(settingsPath, "utf8");
-  const parsed = JSON.parse(raw) as Partial<AgentikSettings>;
+  let parsed: Partial<AgentikSettings>;
+  try {
+    parsed = JSON.parse(raw) as Partial<AgentikSettings>;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to parse settings file ${settingsPath}: ${message}`);
+  }
 
   return {
     context: {
@@ -114,6 +123,8 @@ export async function loadSettings(cwd: string): Promise<AgentikSettings> {
     sessions: {
       ...DEFAULT_SETTINGS.sessions,
       ...(parsed.sessions ?? {}),
+      toolPayloadLogging:
+        parsed.sessions?.toolPayloadLogging ?? DEFAULT_SETTINGS.sessions.toolPayloadLogging,
     },
     qualityGates: {
       ...DEFAULT_SETTINGS.qualityGates,
@@ -122,9 +133,12 @@ export async function loadSettings(cwd: string): Promise<AgentikSettings> {
   };
 }
 
-export async function loadRepoContext(options: { cwd: string }): Promise<RepoContextLoadResult> {
+export async function loadRepoContext(options: {
+  cwd: string;
+  settings?: AgentikSettings;
+}): Promise<RepoContextLoadResult> {
   const cwd = resolve(options.cwd);
-  const settings = await loadSettings(cwd);
+  const settings = options.settings ?? (await loadSettings(cwd));
   const messages: RepoContextMessage[] = [];
 
   const agentFilePath = join(cwd, settings.context.agentFile);
@@ -147,54 +161,30 @@ export async function loadRepoContext(options: { cwd: string }): Promise<RepoCon
     });
   }
 
-  const rulesRoot = inferRulesRoot(settings.context.rulesGlob);
-  const ruleFiles = await collectMarkdownFiles(join(cwd, rulesRoot));
-  for (const filePath of ruleFiles.sort((a, b) => a.localeCompare(b))) {
-    messages.push({
-      role: "system",
-      source: filePath.slice(cwd.length + 1),
-      content: await readFile(filePath, "utf8"),
-    });
-  }
+  const ruleFiles = await glob(settings.context.rulesGlob, {
+    cwd,
+    dot: true,
+    nodir: true,
+  });
+  ruleFiles.sort((a, b) => a.localeCompare(b));
 
-  return { messages };
-}
-
-function inferRulesRoot(globPattern: string): string {
-  const normalized = globPattern.replaceAll("\\", "/");
-  const marker = normalized.indexOf("**");
-  const root = marker >= 0 ? normalized.slice(0, marker) : normalized;
-  return root.replace(/\/$/, "");
-}
-
-async function collectMarkdownFiles(directory: string): Promise<string[]> {
-  if (!existsSync(directory)) {
-    return [];
-  }
-
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files: string[] = [];
-
-  for (const entry of entries) {
-    const filePath = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await collectMarkdownFiles(filePath)));
+  for (const relativePath of ruleFiles) {
+    if (!relativePath.endsWith(".md")) {
       continue;
     }
 
-    if (!entry.isFile()) {
-      continue;
-    }
-
+    const filePath = join(cwd, relativePath);
     const fileStats = await stat(filePath);
     if (fileStats.size === 0) {
       continue;
     }
 
-    if (entry.name.endsWith(".md")) {
-      files.push(filePath);
-    }
+    messages.push({
+      role: "system",
+      source: relativePath,
+      content: await readFile(filePath, "utf8"),
+    });
   }
 
-  return files;
+  return { messages };
 }

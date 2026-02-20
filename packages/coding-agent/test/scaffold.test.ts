@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initScaffold, loadRepoContext } from "../src/repo-scaffold";
+import { initScaffold, loadRepoContext, loadSettings } from "../src/repo-scaffold";
 
 const dirs: string[] = [];
 
@@ -65,5 +65,42 @@ describe("loadRepoContext", () => {
       ".agentik/rules/10-style.md",
       ".agentik/rules/20-extra.md",
     ]);
+  });
+
+  it("respects glob patterns and ignores non-markdown and empty files", async () => {
+    const cwd = await makeTempDir();
+    await initScaffold({ cwd });
+
+    await mkdir(join(cwd, ".agentik/rules/nested"), { recursive: true });
+    await writeFile(join(cwd, ".agentik/rules/nested/30-nested.md"), "# nested", "utf8");
+    await writeFile(join(cwd, ".agentik/rules/40-empty.md"), "", "utf8");
+    await writeFile(join(cwd, ".agentik/rules/50-notes.txt"), "ignore", "utf8");
+
+    const settings = await loadSettings(cwd);
+    settings.context.rulesGlob = ".agentik/rules/*.md";
+
+    const context = await loadRepoContext({ cwd, settings });
+    expect(context.messages.map((message) => message.source)).toEqual([
+      "AGENTIK.md",
+      "PROJECT_STATE.md",
+      ".agentik/rules/00-safety.md",
+      ".agentik/rules/10-style.md",
+    ]);
+  });
+});
+
+describe("loadSettings", () => {
+  it("includes the settings path in parse errors", async () => {
+    const cwd = await makeTempDir();
+    await initScaffold({ cwd });
+    const settingsPath = join(cwd, ".agentik/settings.json");
+    await writeFile(settingsPath, "{ invalid", "utf8");
+
+    try {
+      await loadSettings(cwd);
+      throw new Error("Expected settings parsing to fail");
+    } catch (error) {
+      expect(error instanceof Error ? error.message : String(error)).toContain(settingsPath);
+    }
   });
 });
